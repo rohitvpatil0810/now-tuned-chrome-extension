@@ -1,21 +1,32 @@
 import axios from "axios";
-import { apiEndpoints, SYNC_TOKEN_STORAGE_KEY } from "./constants";
+import {
+  normalizeSyncServerUrl,
+  SYNC_SERVER_URL,
+  SYNC_SERVER_URL_STORAGE_KEY,
+  SYNC_TOKEN_STORAGE_KEY,
+} from "./constants";
 
-// The sync server only accepts writes carrying this token
-// ("Authorization: Bearer <token>"). It lives in chrome.storage.local and is
-// set from the popup — never hardcode it here.
-const getSyncAuthHeaders = async (): Promise<
-  Record<string, string> | undefined
-> => {
-  const stored = await chrome.storage.local.get(SYNC_TOKEN_STORAGE_KEY);
+// Runtime sync settings, set from the popup and kept in chrome.storage.local:
+// - token: the server only accepts writes carrying
+//   "Authorization: Bearer <token>" — never hardcode it here.
+// - serverUrl: overrides the build-time SYNC_SERVER_URL default, so the
+//   server can be repointed (e.g. to http://localhost:8080) with no rebuild.
+const getSyncConfig = async (): Promise<{
+  serverUrl: string;
+  token?: string;
+}> => {
+  const stored = await chrome.storage.local.get([
+    SYNC_TOKEN_STORAGE_KEY,
+    SYNC_SERVER_URL_STORAGE_KEY,
+  ]);
   const token = stored[SYNC_TOKEN_STORAGE_KEY] as string | undefined;
-  if (!token) {
-    console.error(
-      "No sync token configured. Open the Now Tuned popup and save one."
-    );
-    return undefined;
-  }
-  return { Authorization: `Bearer ${token}` };
+  const storedUrl = stored[SYNC_SERVER_URL_STORAGE_KEY] as
+    | string
+    | undefined;
+  const serverUrl = storedUrl
+    ? normalizeSyncServerUrl(storedUrl) || SYNC_SERVER_URL
+    : SYNC_SERVER_URL;
+  return { serverUrl, token };
 };
 
 console.log("I am a background worker... clientId: ", chrome.runtime.id);
@@ -140,11 +151,16 @@ chrome.tabs.onRemoved.addListener(async (tabId) => {
   // Send delete request to sync server
   const clientId = `${chrome.runtime.id}-tab-${tabId}`;
   try {
-    const headers = await getSyncAuthHeaders();
-    if (!headers) return;
+    const { serverUrl, token } = await getSyncConfig();
+    if (!token) {
+      console.error(
+        "No sync token configured. Open the Now Tuned popup and save one."
+      );
+      return;
+    }
     const response = await axios.delete(
-      `${apiEndpoints.DELETE_MEDIA_SESSION}?clientId=${clientId}`,
-      { headers }
+      `${serverUrl}/music-state/delete?clientId=${clientId}`,
+      { headers: { Authorization: `Bearer ${token}` } }
     );
     console.log(
       "Deleted media session from sync server for closed tab:",
@@ -195,12 +211,16 @@ const sendSongState = async () => {
       payload: mediaSession,
     });
 
-    const headers = await getSyncAuthHeaders();
-    if (!headers) {
+    const { serverUrl, token } = await getSyncConfig();
+    if (!token) {
+      console.error(
+        "No sync token configured. Open the Now Tuned popup and save one."
+      );
       // Retry on the next tick once a token is saved in the popup.
       mediaSession = previousMediaSession;
       return;
     }
+    const headers = { Authorization: `Bearer ${token}` };
 
     console.log("Posting to sync server...");
     console.log("Media Session:", mediaSession);
@@ -213,7 +233,7 @@ const sendSongState = async () => {
     };
     try {
       const response = await axios.post(
-        apiEndpoints.UPDATE_MEDIA_SESSION,
+        `${serverUrl}/music-state`,
         {
           client,
           ...mediaSession,
@@ -222,7 +242,7 @@ const sendSongState = async () => {
       );
       console.log("Sync server response:", response.data);
     } catch (error) {
-      // Retry on the next tick (e.g. after fixing the sync token).
+      // Retry on the next tick (e.g. after fixing the popup sync settings).
       mediaSession = previousMediaSession;
       console.error("Error posting media session to sync server:", error);
     }

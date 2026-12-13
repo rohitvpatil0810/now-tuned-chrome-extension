@@ -1,18 +1,21 @@
-// Sync server base URL. Configurable at build time via the
-// VITE_SYNC_SERVER_URL env var (e.g. in a .env file or on the build command);
-// Vite bakes it into the bundle, so changing it requires a rebuild.
+// Sync server base URL (build-time default). Configurable at build time via
+// the VITE_SYNC_SERVER_URL env var (e.g. in a .env file or on the build
+// command); Vite bakes it into the bundle, so changing it requires a rebuild.
 // Examples: http://localhost:8080 (local dev),
 // https://now-tuned-sync-server.onrender.com (Render).
-export const SYNC_SERVER_URL = (
+//
+// At runtime the popup can override this (stored in chrome.storage.local
+// under SYNC_SERVER_URL_STORAGE_KEY) with no rebuild; the stored value wins
+// over this build-time default. See background.ts getSyncConfig.
+export const normalizeSyncServerUrl = (url: string): string =>
+  url.trim().replace(/\/+$/, "");
+
+export const SYNC_SERVER_URL = normalizeSyncServerUrl(
   import.meta.env.VITE_SYNC_SERVER_URL ??
-  "https://now-tuned-sync-server.rohitpatil.net"
-).replace(/\/+$/, "");
+    "https://now-tuned-sync-server.rohitpatil.net"
+);
 
-// Key under which the sync server write token is kept in chrome.storage.local.
-// Set it from the popup; never hardcode the token in source.
+// Storage keys for the runtime sync settings set from the popup.
+// Never hardcode the token in source.
 export const SYNC_TOKEN_STORAGE_KEY = "syncWriteToken";
-
-export const apiEndpoints = {
-  UPDATE_MEDIA_SESSION: SYNC_SERVER_URL + "/music-state",
-  DELETE_MEDIA_SESSION: SYNC_SERVER_URL + "/music-state/delete",
-};
+export const SYNC_SERVER_URL_STORAGE_KEY = "syncServerUrl";

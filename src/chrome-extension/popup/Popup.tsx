@@ -1,5 +1,10 @@
 import { useEffect, useState } from "react";
-import { SYNC_TOKEN_STORAGE_KEY } from "../../constants";
+import {
+  normalizeSyncServerUrl,
+  SYNC_SERVER_URL,
+  SYNC_SERVER_URL_STORAGE_KEY,
+  SYNC_TOKEN_STORAGE_KEY,
+} from "../../constants";
 
 const Popup = () => {
   const [SongDetails, setSongDetails] = useState<{
@@ -12,23 +17,43 @@ const Popup = () => {
     playbackState: MediaSessionPlaybackState;
   } | null>(null);
   const [syncToken, setSyncToken] = useState("");
-  const [tokenSaved, setTokenSaved] = useState(false);
+  // Effective server URL: stored runtime value if set, else the build-time
+  // default (SYNC_SERVER_URL). Clearing the field + saving removes the
+  // stored override and falls back to the build-time default.
+  const [syncServerUrl, setSyncServerUrl] = useState(SYNC_SERVER_URL);
+  const [settingsSaved, setSettingsSaved] = useState(false);
 
   useEffect(() => {
     chrome.storage.local
-      .get(SYNC_TOKEN_STORAGE_KEY)
+      .get([SYNC_TOKEN_STORAGE_KEY, SYNC_SERVER_URL_STORAGE_KEY])
       .then((stored) => {
         const token = stored[SYNC_TOKEN_STORAGE_KEY] as string | undefined;
         if (token) setSyncToken(token);
+        const url = stored[SYNC_SERVER_URL_STORAGE_KEY] as
+          | string
+          | undefined;
+        if (url) setSyncServerUrl(url);
       })
       .catch(() => undefined);
   }, []);
 
-  const saveSyncToken = async () => {
-    await chrome.storage.local.set({
-      [SYNC_TOKEN_STORAGE_KEY]: syncToken.trim(),
-    });
-    setTokenSaved(true);
+  const saveSyncSettings = async () => {
+    const token = syncToken.trim();
+    const url = normalizeSyncServerUrl(syncServerUrl);
+    const values: Record<string, string> = {};
+    const removals: string[] = [];
+    if (token) values[SYNC_TOKEN_STORAGE_KEY] = token;
+    else removals.push(SYNC_TOKEN_STORAGE_KEY);
+    if (url) values[SYNC_SERVER_URL_STORAGE_KEY] = url;
+    else removals.push(SYNC_SERVER_URL_STORAGE_KEY);
+    if (Object.keys(values).length > 0) {
+      await chrome.storage.local.set(values);
+    }
+    if (removals.length > 0) {
+      await chrome.storage.local.remove(removals);
+    }
+    setSyncServerUrl(url || SYNC_SERVER_URL);
+    setSettingsSaved(true);
   };
 
   useEffect(() => {
@@ -121,8 +146,28 @@ const Popup = () => {
       )}
       <div className="bg-charcoal-black text-white font-lexend-deca w-full py-2 px-2">
         <label
-          htmlFor="sync-token"
+          htmlFor="sync-server-url"
           className="block text-xs pb-1 text-gray-300"
+        >
+          Sync server URL
+        </label>
+        <input
+          id="sync-server-url"
+          type="text"
+          value={syncServerUrl}
+          onChange={(e) => {
+            setSyncServerUrl(e.target.value);
+            setSettingsSaved(false);
+          }}
+          placeholder={SYNC_SERVER_URL}
+          className="w-full rounded bg-white bg-opacity-10 px-2 py-1 text-xs text-white placeholder-gray-400 outline-none"
+        />
+        <p className="pt-1 text-[10px] text-gray-400">
+          Build-time default: {SYNC_SERVER_URL}. Clear + Save to use it.
+        </p>
+        <label
+          htmlFor="sync-token"
+          className="block pt-2 pb-1 text-xs text-gray-300"
         >
           Sync token (required to send to sync server)
         </label>
@@ -133,20 +178,22 @@ const Popup = () => {
             value={syncToken}
             onChange={(e) => {
               setSyncToken(e.target.value);
-              setTokenSaved(false);
+              setSettingsSaved(false);
             }}
             placeholder="Paste sync token"
             className="flex-1 min-w-0 rounded bg-white bg-opacity-10 px-2 py-1 text-xs text-white placeholder-gray-400 outline-none"
           />
           <button
             type="button"
-            onClick={saveSyncToken}
+            onClick={saveSyncSettings}
             className="rounded bg-light-green px-2 py-1 text-xs font-semibold text-black"
           >
             Save
           </button>
         </div>
-        {tokenSaved && <p className="pt-1 text-xs text-green-400">Saved</p>}
+        {settingsSaved && (
+          <p className="pt-1 text-xs text-green-400">Saved</p>
+        )}
       </div>
     </div>
   );
