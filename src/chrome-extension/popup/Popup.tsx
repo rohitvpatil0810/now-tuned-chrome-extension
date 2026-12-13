@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import {
   normalizeSyncServerUrl,
+  PRIVATE_SESSION_STORAGE_KEY,
   SYNC_SERVER_URL,
   SYNC_SERVER_URL_STORAGE_KEY,
   SYNC_TOKEN_STORAGE_KEY,
@@ -24,10 +25,16 @@ const Popup = () => {
   const [settingsSaved, setSettingsSaved] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [syncStatus, setSyncStatus] = useState<string>("idle");
+  const [privateSession, setPrivateSession] = useState(false);
+  const [togglingPrivate, setTogglingPrivate] = useState(false);
 
   useEffect(() => {
     chrome.storage.local
-      .get([SYNC_TOKEN_STORAGE_KEY, SYNC_SERVER_URL_STORAGE_KEY])
+      .get([
+        SYNC_TOKEN_STORAGE_KEY,
+        SYNC_SERVER_URL_STORAGE_KEY,
+        PRIVATE_SESSION_STORAGE_KEY,
+      ])
       .then((stored) => {
         const token = stored[SYNC_TOKEN_STORAGE_KEY] as string | undefined;
         if (token) setSyncToken(token);
@@ -35,6 +42,9 @@ const Popup = () => {
           | string
           | undefined;
         if (url) setSyncServerUrl(url);
+        if (stored[PRIVATE_SESSION_STORAGE_KEY] === true) {
+          setPrivateSession(true);
+        }
       })
       .catch(() => undefined);
   }, []);
@@ -58,6 +68,25 @@ const Popup = () => {
     setSettingsSaved(true);
   };
 
+  // Applies immediately (not via Save): enabling asks the background worker
+  // to delete the current state from the sync server first; while enabling
+  // is in flight the toggle is disabled so no post can slip through.
+  const togglePrivateSession = async (enable: boolean) => {
+    setPrivateSession(enable);
+    setSettingsSaved(false);
+    setTogglingPrivate(true);
+    try {
+      await chrome.runtime.sendMessage({
+        type: enable ? "ENABLE_PRIVATE_SESSION" : "DISABLE_PRIVATE_SESSION",
+      });
+    } catch {
+      // Background worker unreachable; the persisted setting is reconciled
+      // on the next popup open from storage.
+    } finally {
+      setTogglingPrivate(false);
+    }
+  };
+
   useEffect(() => {
     chrome.runtime.sendMessage({ type: "GET_SONG" }, (response) => {
       if (response) {
@@ -79,7 +108,9 @@ const Popup = () => {
   // Header reflects the sync state reported by the background worker;
   // sync problems take precedence over the playing/paused label.
   const syncStatusHeader =
-    syncStatus === "syncing"
+    syncStatus === "private"
+      ? { text: "🔒 Private session", className: "text-orange-web" }
+      : syncStatus === "syncing"
       ? { text: "🔄 Syncing…", className: "text-orange-web" }
       : syncStatus === "failed"
         ? { text: "⚠️ Sync failed", className: "text-orange-web" }
@@ -231,6 +262,21 @@ const Popup = () => {
         {settingsSaved && (
           <p className="pt-1 text-xs text-green-400">Saved</p>
         )}
+        <label className="flex items-center gap-2 pt-3 pb-1 text-xs text-gray-300">
+          <input
+            type="checkbox"
+            checked={privateSession}
+            disabled={togglingPrivate}
+            onChange={(e) => togglePrivateSession(e.target.checked)}
+            className="h-4 w-4 accent-[#ACF39D]"
+          />
+          Private listening session
+        </label>
+        <p className="text-[10px] text-gray-400">
+          {togglingPrivate
+            ? "Deleting current state from sync server…"
+            : "When on, nothing is synced. Turning this on deletes the current state from the sync server."}
+        </p>
       </div>
       )}
     </div>

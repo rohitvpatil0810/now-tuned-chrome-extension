@@ -19,3 +19,4 @@ export const SYNC_SERVER_URL = normalizeSyncServerUrl(
 // Never hardcode the token in source.
 export const SYNC_TOKEN_STORAGE_KEY = "syncWriteToken";
 export const SYNC_SERVER_URL_STORAGE_KEY = "syncServerUrl";
+export const PRIVATE_SESSION_STORAGE_KEY = "privateSession";

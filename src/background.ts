@@ -1,23 +1,32 @@
 import axios from "axios";
 import {
   normalizeSyncServerUrl,
+  PRIVATE_SESSION_STORAGE_KEY,
   SYNC_SERVER_URL,
   SYNC_SERVER_URL_STORAGE_KEY,
   SYNC_TOKEN_STORAGE_KEY,
 } from "./constants";
+
+// Set synchronously the moment private mode is enabled (before the async
+// delete of the current server state) so no interval tick can POST in
+// between; cleared when private mode is disabled.
+let privateSessionBlocking = false;
 
 // Runtime sync settings, set from the popup and kept in chrome.storage.local:
 // - token: the server only accepts writes carrying
 //   "Authorization: Bearer <token>" — never hardcode it here.
 // - serverUrl: overrides the build-time SYNC_SERVER_URL default, so the
 //   server can be repointed (e.g. to http://localhost:8080) with no rebuild.
+// - privateSession: when true, nothing is posted to the sync server.
 const getSyncConfig = async (): Promise<{
   serverUrl: string;
   token?: string;
+  privateSession: boolean;
 }> => {
   const stored = await chrome.storage.local.get([
     SYNC_TOKEN_STORAGE_KEY,
     SYNC_SERVER_URL_STORAGE_KEY,
+    PRIVATE_SESSION_STORAGE_KEY,
   ]);
   const token = stored[SYNC_TOKEN_STORAGE_KEY] as string | undefined;
   const storedUrl = stored[SYNC_SERVER_URL_STORAGE_KEY] as
@@ -26,7 +35,10 @@ const getSyncConfig = async (): Promise<{
   const serverUrl = storedUrl
     ? normalizeSyncServerUrl(storedUrl) || SYNC_SERVER_URL
     : SYNC_SERVER_URL;
-  return { serverUrl, token };
+  const privateSession =
+    privateSessionBlocking ||
+    (stored[PRIVATE_SESSION_STORAGE_KEY] as boolean | undefined) === true;
+  return { serverUrl, token, privateSession };
 };
 
 console.log("I am a background worker... clientId: ", chrome.runtime.id);
@@ -151,7 +163,8 @@ chrome.tabs.onRemoved.addListener(async (tabId) => {
   // Send delete request to sync server
   const clientId = `${chrome.runtime.id}-tab-${tabId}`;
   try {
-    const { serverUrl, token } = await getSyncConfig();
+    const { serverUrl, token, privateSession } = await getSyncConfig();
+    if (privateSession) return;
     if (!token) {
       console.error(
         "No sync token configured. Open the Now Tuned popup and save one."
@@ -175,7 +188,13 @@ let mediaSession: TabMusicState = null;
 
 // What the popup shows instead of a generic status: the outcome of the last
 // attempt to sync the winner state to the sync server.
-type SyncStatus = "idle" | "syncing" | "synced" | "failed" | "not-configured";
+type SyncStatus =
+  | "idle"
+  | "syncing"
+  | "synced"
+  | "failed"
+  | "not-configured"
+  | "private";
 let syncStatus: SyncStatus = "idle";
 // What the popup displays. Kept separate from mediaSession (the dedupe/retry
 // base restored on sync failure) so a failed sync doesn't flicker the song.
@@ -188,11 +207,64 @@ const broadcastSongUpdate = () => {
   });
 };
 
+// Enabling private mode: block further posts immediately, then delete the
+// current winner's state from the sync server before completing, so the
+// server is left with nothing for this client.
+const enablePrivateSession = async () => {
+  privateSessionBlocking = true;
+  await chrome.storage.local.set({ [PRIVATE_SESSION_STORAGE_KEY]: true });
+  syncStatus = "private";
+  try {
+    const winner = partitionedTabsQueue.getWinnerTabState();
+    if (winner) {
+      const { serverUrl, token } = await getSyncConfig();
+      if (token) {
+        const clientId = `${chrome.runtime.id}-tab-${winner.tabId}`;
+        await axios.delete(
+          `${serverUrl}/music-state/delete?clientId=${clientId}`,
+          { headers: { Authorization: `Bearer ${token}` } }
+        );
+        console.log(
+          "Private session enabled: deleted current state from sync server"
+        );
+      } else {
+        console.error(
+          "Private session enabled, but no sync token configured: nothing deleted from sync server"
+        );
+      }
+    }
+  } catch (error) {
+    console.error(
+      "Private session enabled, but deleting current state from sync server failed:",
+      error
+    );
+  }
+  broadcastSongUpdate();
+};
+
+// Disabling private mode: clear the dedupe base so the next tick re-posts
+// the current winner to the sync server.
+const disablePrivateSession = async () => {
+  privateSessionBlocking = false;
+  await chrome.storage.local.remove(PRIVATE_SESSION_STORAGE_KEY);
+  mediaSession = null;
+  syncStatus = "idle";
+  broadcastSongUpdate();
+};
+
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message.type === "TAB_SONG_STATE_UPDATE" && sender.tab?.id) {
     const tabMusicState = message.payload;
     console.log("Tab song state updated:", tabMusicState);
     partitionedTabsQueue.updateTabState(sender.tab?.id, tabMusicState);
+  }
+
+  if (message.type === "ENABLE_PRIVATE_SESSION") {
+    enablePrivateSession().then(() => sendResponse({ ok: true }));
+  }
+
+  if (message.type === "DISABLE_PRIVATE_SESSION") {
+    disablePrivateSession().then(() => sendResponse({ ok: true }));
   }
 
   if (message.type === "GET_SONG") {
@@ -223,7 +295,14 @@ const sendSongState = async () => {
     mediaSession = winnerTabState;
     displayMediaSession = winnerTabState;
 
-    const { serverUrl, token } = await getSyncConfig();
+    const { serverUrl, token, privateSession } = await getSyncConfig();
+    if (privateSession) {
+      // Private listening session: show the song locally, sync nothing.
+      // mediaSession already holds the winner as the dedupe base.
+      syncStatus = "private";
+      broadcastSongUpdate();
+      return;
+    }
     if (!token) {
       console.error(
         "No sync token configured. Open the Now Tuned popup and save one."
