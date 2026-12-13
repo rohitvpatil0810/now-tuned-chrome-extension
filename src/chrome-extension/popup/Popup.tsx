@@ -75,8 +75,8 @@ const Popup = () => {
   }, []);
 
   return (
-    <div className="relative">
-      {SongDetails ? (
+    <div className={showSettings ? "relative w-96" : "relative"}>
+      {!showSettings && (SongDetails ? (
     <div className="bg-charcoal-black text-white font-lexend-deca h-full w-full">
       <div className="bg-light-green bg-opacity-5 p-2 border-1s border-light-green rounded-md">
         <p
@@ -144,7 +144,7 @@ const Popup = () => {
         💤 Now Tuned - is Offline
       </p>
     </div>
-      )}
+      ))}
       <button
         type="button"
         onClick={() => setShowSettings((v) => !v)}
@@ -167,7 +167,7 @@ const Popup = () => {
         </svg>
       </button>
       {showSettings && (
-      <div className="bg-charcoal-black text-white font-lexend-deca w-full py-2 px-2">
+      <div className="bg-charcoal-black text-white font-lexend-deca w-full pt-8 pb-2 px-2">
         <label
           htmlFor="sync-server-url"
           className="block text-xs pb-1 text-gray-300"
