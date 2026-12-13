@@ -1,5 +1,22 @@
 import axios from "axios";
-import { apiEndpoints } from "./constants";
+import { apiEndpoints, SYNC_TOKEN_STORAGE_KEY } from "./constants";
+
+// The sync server only accepts writes carrying this token
+// ("Authorization: Bearer <token>"). It lives in chrome.storage.local and is
+// set from the popup — never hardcode it here.
+const getSyncAuthHeaders = async (): Promise<
+  Record<string, string> | undefined
+> => {
+  const stored = await chrome.storage.local.get(SYNC_TOKEN_STORAGE_KEY);
+  const token = stored[SYNC_TOKEN_STORAGE_KEY] as string | undefined;
+  if (!token) {
+    console.error(
+      "No sync token configured. Open the Now Tuned popup and save one."
+    );
+    return undefined;
+  }
+  return { Authorization: `Bearer ${token}` };
+};
 
 console.log("I am a background worker... clientId: ", chrome.runtime.id);
 
@@ -123,8 +140,11 @@ chrome.tabs.onRemoved.addListener(async (tabId) => {
   // Send delete request to sync server
   const clientId = `${chrome.runtime.id}-tab-${tabId}`;
   try {
+    const headers = await getSyncAuthHeaders();
+    if (!headers) return;
     const response = await axios.delete(
-      `${apiEndpoints.DELETE_MEDIA_SESSION}?clientId=${clientId}`
+      `${apiEndpoints.DELETE_MEDIA_SESSION}?clientId=${clientId}`,
+      { headers }
     );
     console.log(
       "Deleted media session from sync server for closed tab:",
@@ -168,11 +188,19 @@ const sendSongState = async () => {
 
   if (!areTabMusicStatesEqual(winnerTabState, mediaSession)) {
     console.log("Sending song state:", currentTabMusicState);
+    const previousMediaSession = mediaSession;
     mediaSession = winnerTabState;
     chrome.runtime.sendMessage({
       type: "SONG_UPDATE",
       payload: mediaSession,
     });
+
+    const headers = await getSyncAuthHeaders();
+    if (!headers) {
+      // Retry on the next tick once a token is saved in the popup.
+      mediaSession = previousMediaSession;
+      return;
+    }
 
     console.log("Posting to sync server...");
     console.log("Media Session:", mediaSession);
@@ -183,11 +211,21 @@ const sendSongState = async () => {
       deviceID: self.navigator.userAgent,
       tabId: tabId,
     };
-    const response = await axios.post(apiEndpoints.UPDATE_MEDIA_SESSION, {
-      client,
-      ...mediaSession,
-    });
-    console.log("Sync server response:", response.data);
+    try {
+      const response = await axios.post(
+        apiEndpoints.UPDATE_MEDIA_SESSION,
+        {
+          client,
+          ...mediaSession,
+        },
+        { headers }
+      );
+      console.log("Sync server response:", response.data);
+    } catch (error) {
+      // Retry on the next tick (e.g. after fixing the sync token).
+      mediaSession = previousMediaSession;
+      console.error("Error posting media session to sync server:", error);
+    }
   }
 };
 

@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { SYNC_TOKEN_STORAGE_KEY } from "../../constants";
 
 const Popup = () => {
   const [SongDetails, setSongDetails] = useState<{
@@ -10,6 +11,25 @@ const Popup = () => {
     };
     playbackState: MediaSessionPlaybackState;
   } | null>(null);
+  const [syncToken, setSyncToken] = useState("");
+  const [tokenSaved, setTokenSaved] = useState(false);
+
+  useEffect(() => {
+    chrome.storage.local
+      .get(SYNC_TOKEN_STORAGE_KEY)
+      .then((stored) => {
+        const token = stored[SYNC_TOKEN_STORAGE_KEY] as string | undefined;
+        if (token) setSyncToken(token);
+      })
+      .catch(() => undefined);
+  }, []);
+
+  const saveSyncToken = async () => {
+    await chrome.storage.local.set({
+      [SYNC_TOKEN_STORAGE_KEY]: syncToken.trim(),
+    });
+    setTokenSaved(true);
+  };
 
   useEffect(() => {
     chrome.runtime.sendMessage({ type: "GET_SONG" }, (response) => {
@@ -28,7 +48,9 @@ const Popup = () => {
     });
   }, []);
 
-  return SongDetails ? (
+  return (
+    <div>
+      {SongDetails ? (
     <div className="bg-charcoal-black text-white font-lexend-deca h-full w-full">
       <div className="bg-light-green bg-opacity-5 p-2 border-1s border-light-green rounded-md">
         <p
@@ -95,6 +117,37 @@ const Popup = () => {
       <p className="font-semibold py-2 text-lg text-gray-300 w-full text-center">
         💤 Now Tuned - is Offline
       </p>
+    </div>
+      )}
+      <div className="bg-charcoal-black text-white font-lexend-deca w-full py-2 px-2">
+        <label
+          htmlFor="sync-token"
+          className="block text-xs pb-1 text-gray-300"
+        >
+          Sync token (required to send to sync server)
+        </label>
+        <div className="flex gap-1">
+          <input
+            id="sync-token"
+            type="password"
+            value={syncToken}
+            onChange={(e) => {
+              setSyncToken(e.target.value);
+              setTokenSaved(false);
+            }}
+            placeholder="Paste sync token"
+            className="flex-1 min-w-0 rounded bg-white bg-opacity-10 px-2 py-1 text-xs text-white placeholder-gray-400 outline-none"
+          />
+          <button
+            type="button"
+            onClick={saveSyncToken}
+            className="rounded bg-light-green px-2 py-1 text-xs font-semibold text-black"
+          >
+            Save
+          </button>
+        </div>
+        {tokenSaved && <p className="pt-1 text-xs text-green-400">Saved</p>}
+      </div>
     </div>
   );
 };
