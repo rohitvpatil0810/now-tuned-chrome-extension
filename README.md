@@ -53,3 +53,22 @@ export default tseslint.config({
 })
 ```
 # now-tuned-chrome-extension
+
+Chrome extension that sends the currently playing YouTube Music state to a
+[now-tuned-sync-server](https://github.com/rohitvpatil0810/now-tuned-sync-server)
+instance.
+
+## Build & configure your own instance
+
+There is no built-in production server — deploy your own sync server, then:
+
+```bash
+cp .env.example .env   # set VITE_SYNC_SERVER_URL to your deployed instance
+npm install
+npm run build          # outputs to dist/
+```
+
+Load `dist/` as an unpacked extension in Chrome, open its popup, click the
+gear icon, and set your **sync token** (and optionally override the server
+URL at runtime — no rebuild needed). The server only accepts writes carrying
+that token, so keep it secret and never commit it.

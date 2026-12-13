@@ -186,7 +186,7 @@ const Popup = () => {
           className="w-full rounded bg-white bg-opacity-10 px-2 py-1 text-xs text-white placeholder-gray-400 outline-none"
         />
         <p className="pt-1 text-[10px] text-gray-400">
-          Build-time default: {SYNC_SERVER_URL}. Clear + Save to use it.
+          Clear + Save to use the build-time default.
         </p>
         <label
           htmlFor="sync-token"
