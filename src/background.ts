@@ -173,6 +173,21 @@ chrome.tabs.onRemoved.addListener(async (tabId) => {
 
 let mediaSession: TabMusicState = null;
 
+// What the popup shows instead of a generic status: the outcome of the last
+// attempt to sync the winner state to the sync server.
+type SyncStatus = "idle" | "syncing" | "synced" | "failed" | "not-configured";
+let syncStatus: SyncStatus = "idle";
+// What the popup displays. Kept separate from mediaSession (the dedupe/retry
+// base restored on sync failure) so a failed sync doesn't flicker the song.
+let displayMediaSession: TabMusicState = null;
+
+const broadcastSongUpdate = () => {
+  chrome.runtime.sendMessage({
+    type: "SONG_UPDATE",
+    payload: { state: displayMediaSession, syncStatus },
+  });
+};
+
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message.type === "TAB_SONG_STATE_UPDATE" && sender.tab?.id) {
     const tabMusicState = message.payload;
@@ -181,7 +196,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
 
   if (message.type === "GET_SONG") {
-    sendResponse(mediaSession);
+    sendResponse({ state: displayMediaSession, syncStatus });
   }
 
   return true; // Keep the message channel open for async sendResponse
@@ -206,10 +221,7 @@ const sendSongState = async () => {
     console.log("Sending song state:", currentTabMusicState);
     const previousMediaSession = mediaSession;
     mediaSession = winnerTabState;
-    chrome.runtime.sendMessage({
-      type: "SONG_UPDATE",
-      payload: mediaSession,
-    });
+    displayMediaSession = winnerTabState;
 
     const { serverUrl, token } = await getSyncConfig();
     if (!token) {
@@ -217,10 +229,15 @@ const sendSongState = async () => {
         "No sync token configured. Open the Now Tuned popup and save one."
       );
       // Retry on the next tick once a token is saved in the popup.
+      syncStatus = "not-configured";
       mediaSession = previousMediaSession;
+      broadcastSongUpdate();
       return;
     }
     const headers = { Authorization: `Bearer ${token}` };
+
+    syncStatus = "syncing";
+    broadcastSongUpdate();
 
     console.log("Posting to sync server...");
     console.log("Media Session:", mediaSession);
@@ -241,9 +258,13 @@ const sendSongState = async () => {
         { headers }
       );
       console.log("Sync server response:", response.data);
+      syncStatus = "synced";
+      broadcastSongUpdate();
     } catch (error) {
       // Retry on the next tick (e.g. after fixing the popup sync settings).
+      syncStatus = "failed";
       mediaSession = previousMediaSession;
+      broadcastSongUpdate();
       console.error("Error posting media session to sync server:", error);
     }
   }

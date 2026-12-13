@@ -23,6 +23,7 @@ const Popup = () => {
   const [syncServerUrl, setSyncServerUrl] = useState(SYNC_SERVER_URL);
   const [settingsSaved, setSettingsSaved] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
+  const [syncStatus, setSyncStatus] = useState<string>("idle");
 
   useEffect(() => {
     chrome.storage.local
@@ -61,18 +62,32 @@ const Popup = () => {
     chrome.runtime.sendMessage({ type: "GET_SONG" }, (response) => {
       if (response) {
         console.log(response);
-        setSongDetails(response);
+        setSongDetails(response.state);
+        setSyncStatus(response.syncStatus ?? "idle");
       }
     });
 
     chrome.runtime.onMessage.addListener((message) => {
       if (message.type === "SONG_UPDATE") {
         console.log("Song updated:", message.payload);
-        setSongDetails(message.payload);
-        // Send to server here if needed
+        setSongDetails(message.payload.state);
+        setSyncStatus(message.payload.syncStatus ?? "idle");
       }
     });
   }, []);
+
+  // Header reflects the sync state reported by the background worker;
+  // sync problems take precedence over the playing/paused label.
+  const syncStatusHeader =
+    syncStatus === "syncing"
+      ? { text: "🔄 Syncing…", className: "text-orange-web" }
+      : syncStatus === "failed"
+        ? { text: "⚠️ Sync failed", className: "text-orange-web" }
+        : syncStatus === "not-configured"
+          ? { text: "🔒 Set sync token", className: "text-orange-web" }
+          : SongDetails?.playbackState === "paused"
+            ? { text: "💤 Offline", className: "text-gray-300" }
+            : { text: "✅ Synced", className: "text-light-green" };
 
   return (
     <div className={showSettings ? "relative w-96" : "relative"}>
@@ -80,15 +95,9 @@ const Popup = () => {
     <div className="bg-charcoal-black text-white font-lexend-deca h-full w-full">
       <div className="bg-light-green bg-opacity-5 p-2 border-1s border-light-green rounded-md">
         <p
-          className={`font-semibold py-2 text-xs ${
-            SongDetails.playbackState === "paused"
-              ? "text-gray-300"
-              : " text-light-green"
-          }`}
+          className={`font-semibold py-2 text-xs ${syncStatusHeader.className}`}
         >
-          {SongDetails.playbackState === "paused"
-            ? "💤 Offline"
-            : "🎶 Vibes on!"}
+          {syncStatusHeader.text}
         </p>
         <div className="h-48 w-48 rounded-md overflow-clip">
           <img
