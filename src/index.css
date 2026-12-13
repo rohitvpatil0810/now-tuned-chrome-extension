@@ -3,3 +3,29 @@
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
+
+/* Live sync indicator: pulsing, glowing dot (color follows currentColor,
+   i.e. the header text color) shown while syncing to / synced with the
+   sync server. */
+@keyframes sync-glow {
+  0%,
+  100% {
+    opacity: 1;
+    box-shadow: 0 0 4px 1px currentColor;
+  }
+  50% {
+    opacity: 0.55;
+    box-shadow: 0 0 10px 3px currentColor;
+  }
+}
+
+.sync-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-right: 6px;
+  border-radius: 9999px;
+  background: currentColor;
+  vertical-align: middle;
+  animation: sync-glow 1.2s ease-in-out infinite;
+}

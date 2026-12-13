@@ -87,7 +87,7 @@ const Popup = () => {
           ? { text: "🔒 Set sync token", className: "text-orange-web" }
           : SongDetails?.playbackState === "paused"
             ? { text: "💤 Offline", className: "text-gray-300" }
-            : { text: "✅ Synced", className: "text-light-green" };
+            : { text: "Synced", className: "text-light-green" };
 
   return (
     <div className={showSettings ? "relative w-96" : "relative"}>
@@ -97,6 +97,11 @@ const Popup = () => {
         <p
           className={`font-semibold py-2 text-xs ${syncStatusHeader.className}`}
         >
+          {(syncStatus === "syncing" ||
+            (syncStatus === "synced" &&
+              SongDetails.playbackState !== "paused")) && (
+            <span className="sync-dot" />
+          )}
           {syncStatusHeader.text}
         </p>
         <div className="h-48 w-48 rounded-md overflow-clip">
