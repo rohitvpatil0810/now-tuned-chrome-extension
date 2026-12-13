@@ -1,74 +1,73 @@
-# React + TypeScript + Vite
+# now-tuned (Chrome extension)
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+A Chrome extension (Manifest V3) that shares what you are listening to on
+YouTube Music with your own sync server, so widgets and other devices can
+show it:
 
-Currently, two official plugins are available:
+- Sync server: https://github.com/rohitvpatil0810/now-tuned-sync-server
+- Android app: https://github.com/rohitvpatil0810/now-tuned-app
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Babel](https://babeljs.io/) for Fast Refresh
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/) for Fast Refresh
+In a local checkout the three projects sit side by side:
 
-## Expanding the ESLint configuration
-
-If you are developing a production application, we recommend updating the configuration to enable type-aware lint rules:
-
-```js
-export default tseslint.config({
-  extends: [
-    // Remove ...tseslint.configs.recommended and replace with this
-    ...tseslint.configs.recommendedTypeChecked,
-    // Alternatively, use this for stricter rules
-    ...tseslint.configs.strictTypeChecked,
-    // Optionally, add this for stylistic rules
-    ...tseslint.configs.stylisticTypeChecked,
-  ],
-  languageOptions: {
-    // other options...
-    parserOptions: {
-      project: ['./tsconfig.node.json', './tsconfig.app.json'],
-      tsconfigRootDir: import.meta.dirname,
-    },
-  },
-})
+```text
+now-tuned/
+  now-tuned-sync-server/   Go sync server
+  now-tuned/               this repo (Chrome extension)
+  now-tuned-app/           Android app
 ```
 
-You can also install [eslint-plugin-react-x](https://github.com/Rel1cx/eslint-react/tree/main/packages/plugins/eslint-plugin-react-x) and [eslint-plugin-react-dom](https://github.com/Rel1cx/eslint-react/tree/main/packages/plugins/eslint-plugin-react-dom) for React-specific lint rules:
+## How it works
 
-```js
-// eslint.config.js
-import reactX from 'eslint-plugin-react-x'
-import reactDom from 'eslint-plugin-react-dom'
+- A content script on `music.youtube.com` reads the page MediaSession
+  (title, artist, album, artwork, playback state) whenever it changes.
+- The background service worker keeps one state per playing tab and picks
+  a winner the same way the server does: a playing tab wins over paused
+  ones. It posts the winner to the sync server only when it changes, with
+  `Authorization: Bearer <token>`, and deletes its server state when the
+  winning tab closes.
+- The popup shows the current song with a live sync status in the header:
+  `Syncing…`, `Synced`, `Sync failed`, `Set sync token`, `Private session`,
+  or `Offline`. A pulsing glow dot marks the syncing and live-synced
+  states. The gear button opens settings (server URL, sync token,
+  private session); the music display hides while settings are open and
+  the popup widens.
 
-export default tseslint.config({
-  plugins: {
-    // Add the react-x and react-dom plugins
-    'react-x': reactX,
-    'react-dom': reactDom,
-  },
-  rules: {
-    // other rules...
-    // Enable its recommended typescript rules
-    ...reactX.configs['recommended-typescript'].rules,
-    ...reactDom.configs.recommended.rules,
-  },
-})
-```
-# now-tuned-chrome-extension
+## Private listening session
 
-Chrome extension that sends the currently playing YouTube Music state to a
-[now-tuned-sync-server](https://github.com/rohitvpatil0810/now-tuned-sync-server)
-instance.
+In popup settings, turn on **Private listening session** to stop syncing.
+Enabling it first deletes the current state from the sync server, then
+nothing is posted while it stays on. Turning it off resumes syncing the
+current song on the next tick.
 
-## Build & configure your own instance
+## Build locally
 
-There is no built-in production server — deploy your own sync server, then:
+Requires Node.js 18 or newer.
 
 ```bash
-cp .env.example .env   # set VITE_SYNC_SERVER_URL to your deployed instance
 npm install
-npm run build          # outputs to dist/
+cp .env.example .env   # set VITE_SYNC_SERVER_URL to your sync server
+npm run build          # outputs the loadable extension to dist/
 ```
 
-Load `dist/` as an unpacked extension in Chrome, open its popup, click the
-gear icon, and set your **sync token** (and optionally override the server
-URL at runtime — no rebuild needed). The server only accepts writes carrying
-that token, so keep it secret and never commit it.
+`VITE_SYNC_SERVER_URL` is baked in at build time, so changing it requires
+a rebuild. Omit it to default to `http://localhost:8080` (a locally
+running sync server). The popup settings can also override the URL and
+token at runtime, with no rebuild.
+
+Load it in Chrome:
+
+1. Open `chrome://extensions` and enable **Developer mode**.
+2. Choose **Load unpacked** and select the `dist/` folder.
+3. Pin the extension, play something on YouTube Music, then open the
+   popup, click the gear icon, set your sync server URL and token, and
+   click **Save**.
+
+Other scripts: `npm run dev` (popup UI only in a browser tab),
+`npm run watch` (rebuild on file changes), `npm run lint`.
+
+## Setup order
+
+1. Run or deploy the sync server and note its URL and tokens
+   (see its README for local and Render deployment).
+2. Build and load this extension.
+3. In the popup settings, enter the server URL and the Chrome token.
