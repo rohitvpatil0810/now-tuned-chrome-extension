@@ -12,9 +12,28 @@ import {
 // between; cleared when private mode is disabled.
 let privateSessionBlocking = false;
 
+// Serializes every write to the sync server (state POSTs and DELETEs)
+// through one promise chain, in the order they were queued. The flag above
+// stops new ticks from posting once private mode is on, but it cannot stop
+// a POST that is already in flight: without ordering, that POST could land
+// on the server after the private-mode DELETE and resurrect the state that
+// was just deleted. Queuing the DELETE behind the in-flight POST makes the
+// server always apply them in POST-then-DELETE order.
+let serverWriteQueue: Promise<void> = Promise.resolve();
+
+const enqueueServerWrite = <T>(operation: () => Promise<T>): Promise<T> => {
+  const run = serverWriteQueue.then(operation);
+  // Keep the chain alive even when an operation fails.
+  serverWriteQueue = run.then(
+    () => undefined,
+    () => undefined,
+  );
+  return run;
+};
+
 // Runtime sync settings, set from the popup and kept in chrome.storage.local:
 // - token: the server only accepts writes carrying
-//   "Authorization: Bearer <token>" — never hardcode it here.
+//   "Authorization: Bearer <token>", never hardcode it here.
 // - serverUrl: overrides the build-time SYNC_SERVER_URL default, so the
 //   server can be repointed (e.g. to http://localhost:8080) with no rebuild.
 // - privateSession: when true, nothing is posted to the sync server.
@@ -171,13 +190,14 @@ chrome.tabs.onRemoved.addListener(async (tabId) => {
       );
       return;
     }
-    const response = await axios.delete(
-      `${serverUrl}/music-state/delete?clientId=${clientId}`,
-      { headers: { Authorization: `Bearer ${token}` } }
+    const response = await enqueueServerWrite(() =>
+      axios.delete(`${serverUrl}/music-state/delete?clientId=${clientId}`, {
+        headers: { Authorization: `Bearer ${token}` },
+      }),
     );
     console.log(
       "Deleted media session from sync server for closed tab:",
-      response.data
+      response.data,
     );
   } catch (error) {
     console.error("Error deleting media session from sync server:", error);
@@ -220,13 +240,21 @@ const enablePrivateSession = async () => {
       const { serverUrl, token } = await getSyncConfig();
       if (token) {
         const clientId = `${chrome.runtime.id}-tab-${winner.tabId}`;
-        await axios.delete(
-          `${serverUrl}/music-state/delete?clientId=${clientId}`,
-          { headers: { Authorization: `Bearer ${token}` } }
-        );
-        console.log(
-          "Private session enabled: deleted current state from sync server"
-        );
+        // Queued behind any in-flight POST (see enqueueServerWrite), and
+        // re-checked at execution time: if private mode was turned back off
+        // while this delete waited in the queue, the state should stay.
+        const response = await enqueueServerWrite(async () => {
+          if (!privateSessionBlocking) return null;
+          return axios.delete(
+            `${serverUrl}/music-state/delete?clientId=${clientId}`,
+            { headers: { Authorization: `Bearer ${token}` } },
+          );
+        });
+        if (response) {
+          console.log(
+            "Private session enabled: deleted current state from sync server",
+          );
+        }
       } else {
         console.error(
           "Private session enabled, but no sync token configured: nothing deleted from sync server"
@@ -236,9 +264,10 @@ const enablePrivateSession = async () => {
   } catch (error) {
     console.error(
       "Private session enabled, but deleting current state from sync server failed:",
-      error
+      error,
     );
   }
+  syncStatus = "private";
   broadcastSongUpdate();
 };
 
@@ -328,20 +357,25 @@ const sendSongState = async () => {
       tabId: tabId,
     };
     try {
-      const response = await axios.post(
-        `${serverUrl}/music-state`,
-        {
-          client,
-          ...mediaSession,
-        },
-        { headers }
+      const response = await enqueueServerWrite(() =>
+        axios.post(
+          `${serverUrl}/music-state`,
+          {
+            client,
+            ...mediaSession,
+          },
+          { headers },
+        ),
       );
       console.log("Sync server response:", response.data);
-      syncStatus = "synced";
+      // Private mode may have been enabled while this POST was queued or in
+      // flight. Its DELETE is queued behind this POST and will clean the
+      // server state; do not let this completion overwrite the status.
+      syncStatus = privateSessionBlocking ? "private" : "synced";
       broadcastSongUpdate();
     } catch (error) {
       // Retry on the next tick (e.g. after fixing the popup sync settings).
-      syncStatus = "failed";
+      syncStatus = privateSessionBlocking ? "private" : "failed";
       mediaSession = previousMediaSession;
       broadcastSongUpdate();
       console.error("Error posting media session to sync server:", error);
